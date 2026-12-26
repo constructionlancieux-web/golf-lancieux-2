@@ -23,9 +23,10 @@ button{font-family:inherit;cursor:pointer}
 .chip[aria-pressed=true]{background:var(--acc);color:var(--bg1);font-weight:700}
 .chip.done{box-shadow:inset 0 -3px 0 var(--acc)}.chip.done[aria-pressed=true]{box-shadow:inset 0 -3px 0 var(--bg1)}
 .chip.all{padding:0 10px;font-size:12px}
-.map{position:relative;height:460px;border-radius:28px;overflow:hidden;box-shadow:0 18px 40px rgba(0,0,0,.45);background:#244d30;touch-action:none}
+.map{position:relative;height:460px;border-radius:28px;overflow:hidden;box-shadow:0 18px 40px rgba(0,0,0,.45);background:#244d30;touch-action:pan-y;-webkit-touch-callout:none;user-select:none}
 canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .shade{position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,rgba(6,20,12,.6) 0%,rgba(6,20,12,0) 24%,rgba(6,20,12,0) 72%,rgba(6,20,12,.7) 100%)}
+.tip{margin:8px 4px 0;font-size:12px;color:#9fb8a4;text-align:center}.tip b{color:#d8f5df}
 .mt{position:absolute;left:16px;right:16px;top:14px;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none}
 .mt b{font:700 24px/1.1 Fraunces,Georgia,serif;display:block;text-shadow:0 2px 8px #000a}
 .mt span{font-size:13px;color:#e4ecd9;text-shadow:0 1px 6px #000a}
@@ -96,6 +97,7 @@ table.sc tr.on td{background:rgba(182,204,74,.1)}table.sc tfoot td{font-weight:7
  <div class="attr" id="attr">© IGN · OpenStreetMap</div>
  <div class="mb"><div><small>Moi → cible</small><strong id="d1">—<em>m</em></strong></div><div class="hot"><small>Cible → entrée du green</small><strong id="d2">—<em>m</em></strong></div></div>
 </div>
+<p class="tip">Glisse pour faire défiler · <b>appui long</b> sur la carte pour déplacer la cible · un tap pose la cible</p>
 <div class="g3">
  <div class="card c1"><small>Entrée</small><strong id="gf">—</strong></div>
  <div class="card"><small>Centre</small><strong id="gc">—</strong></div>
@@ -268,16 +270,35 @@ function setHole(i){cur=i;zoomMul=1;auto=true;snap=true;vt=null;zb();overview=fa
 function chips(){const b=$('chips');b.innerHTML='';const a=document.createElement('button');a.className='chip all';a.textContent='Parcours';a.setAttribute('aria-pressed',overview);a.onclick=()=>{overview=true;chips();$('hname').textContent='Les 9 trous';$('hmeta').textContent='Touche un trou';draw();update()};b.appendChild(a);
  HOLES.forEach((h,i)=>{const c=document.createElement('button');c.className='chip';c.textContent=h.n;c.setAttribute('aria-pressed',!overview&&i===cur);if(SC[i])c.classList.add('done');c.onclick=()=>setHole(i);b.appendChild(c)})}
 const pos=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
-cv.addEventListener('pointerdown',e=>{const [X,Y]=pos(e);
+/* Un doigt qui glisse fait défiler la page ; appui long (0,35 s) sur la carte = on déplace la cible (ou la balle) */
+let hold=null,armed=false,sx=0,sy=0,sid=null,mv=false;
+function cancelHold(){clearTimeout(hold);hold=null}
+function arm(X,Y,id,mouse){const m=toS(me),t=toS(tg),dm=Math.hypot(m[0]-X,m[1]-Y),dt=Math.hypot(t[0]-X,t[1]-Y);
+ try{cv.setPointerCapture(id)}catch(_){}
+ sel=null;armed=true;
+ if(dm<40&&dm<dt){drag='me';off=0;me=toW(X,Y)}
+ else{drag='tg';off=mouse?0:56;if(dt>30||mouse){tg=toW(X,Y-off)}}
+ if(!mouse){if(navigator.vibrate)navigator.vibrate(25);say('Cible active : glisse puis relâche')}
+ draw();update()}
+cv.addEventListener('pointerdown',e=>{const [X,Y]=pos(e);sx=X;sy=Y;sid=e.pointerId;mv=false;armed=false;
+ if(e.pointerType==='mouse'){if(overview)return;arm(X,Y,e.pointerId,true);return}
+ if(overview)return;
+ cancelHold();hold=setTimeout(()=>{hold=null;arm(sx,sy,sid,false)},350)});
+cv.addEventListener('pointermove',e=>{const [X,Y]=pos(e);
+ if(armed){if(drag==='me')me=toW(X,Y);else tg=toW(X,Y-off);draw();update();return}
+ if(Math.hypot(X-sx,Y-sy)>10){mv=true;cancelHold()}});
+const end=()=>{if(drag==='tg'){const h=HOLES[cur];let best=null,bd=22/view.s;obstacles(h).forEach(o=>{const d=Math.min(...o.poly.map(p=>dist(p,tg)));if(d<bd){bd=d;best=o}});if(best){sel=best;selStep=0;tg=best.near.slice();say('Cible posée sur '+(best.kind==='eau'?'l\'eau':'le '+best.kind))}}drag=null;off=0;armed=false;draw();update()};
+cv.addEventListener('pointerup',e=>{
+ if(armed){end();return}
+ const wasHold=hold!==null;cancelHold();
+ if(mv||!wasHold&&!overview)return;
+ const [X,Y]=pos(e);
  if(overview){let b=0,bd=1e9;HOLES.forEach((h,i)=>{const q=toS(h.entry),d=Math.hypot(q[0]-X,q[1]-Y);if(d<bd){bd=d;b=i}});setHole(b);return}
- const m=toS(me),t=toS(tg),dm=Math.hypot(m[0]-X,m[1]-Y),dt=Math.hypot(t[0]-X,t[1]-Y);
- cv.setPointerCapture(e.pointerId);sel=null;
- if(dm<30&&dm<dt){drag='me';off=0;me=toW(X,Y)}
- else{drag='tg';off=e.pointerType==='mouse'?0:56;if(dt>30){tg=toW(X,Y-off)}}
- draw();update()});
-cv.addEventListener('pointermove',e=>{if(!drag)return;const [X,Y]=pos(e);if(drag==='me')me=toW(X,Y);else tg=toW(X,Y-off);draw();update()});
-const end=()=>{if(drag==='tg'){const h=HOLES[cur];let best=null,bd=22/view.s;obstacles(h).forEach(o=>{const d=Math.min(...o.poly.map(p=>dist(p,tg)));if(d<bd){bd=d;best=o}});if(best){sel=best;selStep=0;tg=best.near.slice();say('Cible posée sur '+(best.kind==='eau'?'l\'eau':'le '+best.kind))}}drag=null;off=0;draw();update()};
-cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);
+ /* simple tape : la cible se pose là où on touche */
+ sel=null;drag='tg';off=0;tg=toW(X,Y);end()});
+cv.addEventListener('pointercancel',()=>{cancelHold();if(armed){drag=null;off=0;armed=false;draw();update()}});
+cv.addEventListener('touchmove',e=>{if(armed)e.preventDefault()},{passive:false});
+cv.addEventListener('contextmenu',e=>e.preventDefault());
 $('mark').onclick=()=>{mk=me.slice();$('shotbox').hidden=false;$('shot').textContent='0 m';$('mark').textContent='Balle marquée : avance';draw()};
 $('reset').onclick=()=>setHole(cur);
 function zb(){$('za').classList.toggle('on',auto)}
@@ -287,9 +308,16 @@ $('za').onclick=()=>{auto=!auto;zoomMul=1;zb();say(auto?'Zoom automatique : la c
 cv.addEventListener('wheel',e=>{e.preventDefault();zin(e.deltaY<0?1.15:1/1.15)},{passive:false});
 /* pincer à deux doigts */
 const ptr=new Map();let pd=0;
-cv.addEventListener('pointerdown',e=>{ptr.set(e.pointerId,[e.clientX,e.clientY]);if(ptr.size===2){drag=null;off=0;const v=[...ptr.values()];pd=Math.hypot(v[0][0]-v[1][0],v[0][1]-v[1][1]);e.stopImmediatePropagation()}},true);
+cv.addEventListener('pointerdown',e=>{ptr.set(e.pointerId,[e.clientX,e.clientY]);if(ptr.size===2){cancelHold();armed=false;drag=null;off=0;const v=[...ptr.values()];pd=Math.hypot(v[0][0]-v[1][0],v[0][1]-v[1][1]);e.stopImmediatePropagation()}},true);
 cv.addEventListener('pointermove',e=>{if(!ptr.has(e.pointerId))return;ptr.set(e.pointerId,[e.clientX,e.clientY]);if(ptr.size===2){const v=[...ptr.values()],d=Math.hypot(v[0][0]-v[1][0],v[0][1]-v[1][1]);if(pd>0)zin(d/pd);pd=d;e.stopImmediatePropagation()}},true);
 const pu=e=>{ptr.delete(e.pointerId);pd=0};cv.addEventListener('pointerup',pu,true);cv.addEventListener('pointercancel',pu,true);
+
+/* préchargement du satellite sur tout le parcours : l'image est prête avant d'ouvrir un trou */
+function prefetchSat(){const P=[];HOLES.forEach(h=>{P.push(h.entry);h.line.forEach(p=>P.push(p));h.tp.forEach(p=>P.push(p))});
+ const L=P.map(w2l),la=L.map(p=>p[0]),lo=L.map(p=>p[1]),m=.0006;
+ const q=[];[17,18,16].forEach(z=>{const a=l2t(Math.max(...la)+m,Math.min(...lo)-m,z),b=l2t(Math.min(...la)-m,Math.max(...lo)+m,z);for(let x=a[0];x<=b[0];x++)for(let y=a[1];y<=b[1];y++)q.push([z,x,y])});
+ let i=0;const go=()=>{for(let n=0;n<4&&i<q.length;n++,i++)tile(q[i][0],q[i][1],q[i][2]);if(i<q.length)setTimeout(go,150)};go()}
+setTimeout(prefetchSat,1500);
 $('mode').onclick=()=>{sat=!sat;$('mode').textContent=sat?'Plan':'Satellite';draw()};
 addEventListener('resize',draw);
 /* ---------- départs ---------- */
